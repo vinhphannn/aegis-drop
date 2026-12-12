@@ -6,6 +6,7 @@ import { moduleUrl } from './load-ts.mjs';
 const { DirectPeer, validFile, validateSendFile, MAX_FILE_BYTES, MAX_TEXT_BYTES, CHUNK_BYTES } = await import(
   await moduleUrl('src/transfer.ts')
 );
+const { fileBadge, isPreviewImage, isPreviewText, makeTextSnippet } = await import(await moduleUrl('src/preview.ts'));
 
 const peers = [];
 const connections = [];
@@ -113,4 +114,21 @@ test('validation rejects malformed inputs and oversized payloads', () => {
 
   const peer = new DirectPeer();
   assert.throws(() => peer.sendText('x'.repeat(MAX_TEXT_BYTES + 1)));
+});
+
+test('preview helpers classify files and extract bounded text snippets', async () => {
+  assert.equal(fileBadge('application/pdf', 'report.pdf'), 'PDF');
+  assert.equal(fileBadge('application/zip', 'archive.zip'), 'ZIP');
+  assert.equal(isPreviewImage('image/png', 'photo.png'), true);
+  assert.equal(isPreviewText('text/plain', 'notes.txt'), true);
+  assert.equal(isPreviewText('application/octet-stream', 'app.ts'), true);
+
+  const code = Array.from({ length: 12 }, (_, i) => `const line${i + 1} = ${i + 1};`).join('\n');
+  const snippet = await makeTextSnippet(new Blob([code], { type: 'text/plain' }), 'text/plain', 'sample.ts');
+  assert.ok(snippet?.startsWith('const line1 = 1;'));
+  assert.ok(snippet?.endsWith('\n…'));
+  assert.equal(snippet?.split('\n').length, 9); // 8 lines + ellipsis
+
+  const binary = new Blob([new Uint8Array([0, 1, 2, 3])], { type: 'text/plain' });
+  assert.equal(await makeTextSnippet(binary, 'text/plain', 'fake.txt'), undefined);
 });

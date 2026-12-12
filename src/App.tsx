@@ -43,8 +43,8 @@ function triggerDownload(url: string, filename: string, revokeAfterMs = 1000) {
 export default function App() {
   const [text, setText] = useState('');
   const [feed, setFeed] = useState<FeedItem[]>([]);
-  const [autoSave, setAutoSave] = useState(true);
-  const autoSaveRef = useRef(true);
+  const [autoSave, setAutoSave] = useState(false);
+  const autoSaveRef = useRef(false);
   autoSaveRef.current = autoSave;
 
   const [copiedId, setCopiedId] = useState<string | null>(null);

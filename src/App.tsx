@@ -149,6 +149,7 @@ export default function App() {
 
     roomRef.current = room;
     setRoomUrl(room.roomUrl);
+    refresh(n => n + 1);
     QRCode.toDataURL(room.roomUrl, { width: 220, margin: 2 })
       .then(setQr)
       .catch(() => setMessage('QR unavailable.'));

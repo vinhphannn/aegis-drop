@@ -7,6 +7,7 @@ const { DirectPeer, validFile, validateSendFile, MAX_FILE_BYTES, MAX_TEXT_BYTES,
   await moduleUrl('src/transfer.ts')
 );
 const { fileBadge, isPreviewImage, isPreviewText, makeTextSnippet } = await import(await moduleUrl('src/preview.ts'));
+const { deriveRoomKey, isValidRoomId, normalizeRoomId, randomRoomId } = await import(await moduleUrl('src/room.ts'));
 
 const peers = [];
 const connections = [];
@@ -131,4 +132,24 @@ test('preview helpers classify files and extract bounded text snippets', async (
 
   const binary = new Blob([new Uint8Array([0, 1, 2, 3])], { type: 'text/plain' });
   assert.equal(await makeTextSnippet(binary, 'text/plain', 'fake.txt'), undefined);
+});
+
+test('room ID validation and PIN key derivation are deterministic and isolated', async () => {
+  assert.equal(normalizeRoomId('  Nha-Tui!@# 12 '), 'nha-tui12');
+  assert.equal(isValidRoomId('nha-tui12'), true);
+  assert.equal(isValidRoomId('ab'), false);
+  assert.equal(isValidRoomId('-bad'), false);
+  assert.match(randomRoomId('tmp-'), /^tmp-[a-z0-9]{6}$/);
+
+  const key1 = await deriveRoomKey('nha-tui', '1234');
+  const key2 = await deriveRoomKey('nha-tui', ' 1234 ');
+  const keyOtherPin = await deriveRoomKey('nha-tui', '9999');
+  const keyOtherRoom = await deriveRoomKey('other-room', '1234');
+  const keyEmpty = await deriveRoomKey('nha-tui', '   ');
+
+  assert.equal(key1.length, 64);
+  assert.equal(key1, key2);
+  assert.notEqual(key1, keyOtherPin);
+  assert.notEqual(key1, keyOtherRoom);
+  assert.equal(keyEmpty, '');
 });

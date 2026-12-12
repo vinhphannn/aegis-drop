@@ -46,7 +46,7 @@ export default function App() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [qr, setQr] = useState('');
   const [roomUrl, setRoomUrl] = useState('');
-  const [panel, setPanel] = useState<'share' | 'devices' | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState('');
@@ -94,12 +94,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!panel) return;
+    if (!shareOpen) return;
     const close = (event: PointerEvent) => {
-      if (!panelRoot.current?.contains(event.target as Node)) setPanel(null);
+      if (!panelRoot.current?.contains(event.target as Node)) setShareOpen(false);
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setPanel(null);
+      if (event.key === 'Escape') setShareOpen(false);
     };
     document.addEventListener('pointerdown', close);
     document.addEventListener('keydown', escape);
@@ -107,7 +107,7 @@ export default function App() {
       document.removeEventListener('pointerdown', close);
       document.removeEventListener('keydown', escape);
     };
-  }, [panel]);
+  }, [shareOpen]);
 
   useEffect(() => {
     const input = composerInput.current;
@@ -280,15 +280,12 @@ export default function App() {
           >
             Auto-save: {autoSave ? 'ON' : 'OFF'}
           </button>
-          <button aria-expanded={panel === 'devices'} onClick={() => setPanel(panel === 'devices' ? null : 'devices')}>
-            Devices ({connectedPeers.length})
-          </button>
-          <button aria-expanded={panel === 'share'} onClick={() => setPanel(panel === 'share' ? null : 'share')}>
+          <button aria-expanded={shareOpen} onClick={() => setShareOpen(v => !v)}>
             Share
           </button>
           {feed.length > 0 && <button onClick={clearFeed}>Clear</button>}
 
-          {panel === 'share' && (
+          {shareOpen && (
             <div className="popover share" role="dialog" aria-label="Share room link">
               {qr && <img src={qr} alt="Room QR code" />}
               <button
@@ -301,25 +298,18 @@ export default function App() {
               </button>
             </div>
           )}
-
-          {panel === 'devices' && (
-            <div className="popover devices" role="dialog" aria-label="Online devices">
-              <h2>Online in this room</h2>
-              <div className="device">
-                <span>
-                  ● {roomRef.current?.localDevice.label ?? 'This device'} <small>(You)</small>
-                </span>
-              </div>
-              {connectedPeers.map(({ id, store }) => (
-                <div className="device" key={id}>
-                  <span>● {store.getSnapshot().device?.label ?? 'Device'}</span>
-                </div>
-              ))}
-              {connectedPeers.length === 0 && <p className="hint">Open Share → scan QR on another device to connect.</p>}
-            </div>
-          )}
         </div>
       </header>
+
+      <section className="online-bar" aria-label="Online devices">
+        <span className="device-chip self">● {roomRef.current?.localDevice.label ?? 'This device'} (You)</span>
+        {connectedPeers.map(({ id, store }) => (
+          <span className="device-chip online" key={id}>
+            ● {store.getSnapshot().device?.label ?? 'Device'}
+          </span>
+        ))}
+        {connectedPeers.length === 0 && <span className="online-hint">Open Share → scan QR on another device</span>}
+      </section>
 
       {dragging && (
         <div className="page-drop" aria-hidden="true">

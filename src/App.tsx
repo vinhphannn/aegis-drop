@@ -398,6 +398,45 @@ export default function App() {
     setMessage('');
   }
 
+  async function pasteFromClipboard() {
+    try {
+      if (typeof navigator.clipboard?.read === 'function') {
+        const items = await navigator.clipboard.read();
+        const files: File[] = [];
+        let clipText = '';
+        for (const item of items) {
+          const imageType = item.types.find(t => t.startsWith('image/'));
+          if (imageType) {
+            const blob = await item.getType(imageType);
+            const ext = imageType.split('/')[1]?.replace('jpeg', 'jpg') || 'png';
+            files.push(new File([blob], `clipboard.${ext}`, { type: imageType }));
+          } else if (!clipText && item.types.includes('text/plain')) {
+            clipText = await (await item.getType('text/plain')).text();
+          }
+        }
+        if (files.length) {
+          void sendFiles(files);
+          return;
+        }
+        if (clipText) {
+          setText(current => current + clipText);
+          composerInput.current?.focus();
+          return;
+        }
+      } else if (typeof navigator.clipboard?.readText === 'function') {
+        const clipText = await navigator.clipboard.readText();
+        if (clipText) {
+          setText(current => current + clipText);
+          composerInput.current?.focus();
+          return;
+        }
+      }
+      setMessage('Clipboard is empty.');
+    } catch {
+      setMessage('Clipboard access denied or empty.');
+    }
+  }
+
   const connectedPeers = roomRef.current?.getConnectedPeers() ?? [];
   const activeTransfers = roomRef.current?.getActiveTransfers() ?? [];
 
@@ -509,10 +548,21 @@ export default function App() {
           type="button"
           className="attach"
           aria-label="Send files"
-          title="Send files"
+          title="Send files or photos"
           onClick={() => picker.current?.click()}
         >
           +
+        </button>
+        <button
+          type="button"
+          className="paste-btn"
+          aria-label="Paste from clipboard"
+          title="Paste image or text from clipboard"
+          onClick={() => {
+            void pasteFromClipboard();
+          }}
+        >
+          Paste
         </button>
         <textarea
           ref={composerInput}

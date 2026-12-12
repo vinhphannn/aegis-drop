@@ -169,6 +169,17 @@ small { color: #889388; font-size: 11px; }
   line-height: 1;
 }
 .attach:hover { background: #354331; }
+.paste-btn {
+  flex-shrink: 0;
+  height: 42px;
+  padding: 0 11px;
+  border-radius: 12px;
+  background: #293327;
+  color: #bce7a1;
+  font-size: 12px;
+  font-weight: 500;
+}
+.paste-btn:hover { background: #354331; }
 .send-button {
   flex-shrink: 0;
   min-height: 42px;

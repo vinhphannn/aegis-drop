@@ -26,8 +26,8 @@ export async function makeThumbnail(blob: Blob, mime: string, name: string): Pro
   if (!isPreviewImage(mime, name) || blob.size === 0 || blob.size > 32 * 1024 * 1024) return undefined;
   let sourceUrl = '';
   try {
-    const maxW = 480;
-    const maxH = 280;
+    const maxW = 1200;
+    const maxH = 900;
     let width = 0;
     let height = 0;
     let drawSource: CanvasImageSource;
@@ -88,6 +88,19 @@ export async function makeTextSnippet(blob: Blob, mime: string, name: string): P
       return `${snippet}\n…`;
     }
     return truncated ? `${snippet}\n…` : snippet;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function makeFullTextPreview(blob: Blob, mime: string, name: string): Promise<string | undefined> {
+  if (!isPreviewText(mime, name) || blob.size === 0) return undefined;
+  try {
+    const raw = await blob.slice(0, 16 * 1024).text();
+    if (raw.includes('\u0000')) return undefined;
+    const text = raw.replace(/\r\n?/g, '\n').trimEnd();
+    if (!text) return undefined;
+    return blob.size > 16 * 1024 ? `${text}\n\n… (truncated at 16 KB)` : text;
   } catch {
     return undefined;
   }

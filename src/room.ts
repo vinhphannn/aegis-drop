@@ -183,6 +183,7 @@ export class OnlineRoom {
       current.on('open', () => {
         if (!this.alive || current !== this.peer) return;
         this.claimingHost = false;
+        this.callbacks.onError('');
         if (!this.isHost) this.connectTo(this.hostId);
       });
       current.on('connection', conn => this.accept(conn));
@@ -206,7 +207,7 @@ export class OnlineRoom {
             this.scheduleHostClaim(setup, options);
           }
         } else if (error.type === 'network' || error.type === 'server-error' || error.type === 'socket-error') {
-          this.callbacks.onError('Reconnecting…');
+          if (this.livePeers.size === 0) this.callbacks.onError('Reconnecting…');
         }
       });
     };

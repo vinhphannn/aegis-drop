@@ -12,7 +12,7 @@ import {
 } from './room';
 import type { RoomMode } from './room';
 import { validateSendFile } from './transfer';
-import { fileBadge, makeTextSnippet, makeThumbnail } from './preview';
+import { fileBadge, makeFullTextPreview, makeTextSnippet, makeThumbnail } from './preview';
 
 type FeedItem =
   | { id: string; kind: 'text'; text: string; time: number; direction: 'in' | 'out'; from?: string }
@@ -28,6 +28,7 @@ type FeedItem =
       badge: string;
       previewUrl?: string;
       snippet?: string;
+      fullSnippet?: string;
       pendingUrl?: string;
       error?: string;
     };
@@ -76,6 +77,7 @@ export default function App() {
   const [roomUrl, setRoomUrl] = useState('');
   const [shareOpen, setShareOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [viewerItem, setViewerItem] = useState<Extract<FeedItem, { kind: 'file' }> | null>(null);
 
   const savedPersonal = loadPersonalRoom();
   const [roomInput, setRoomInput] = useState(savedPersonal?.roomId ?? initialRef.current.config.roomId);
@@ -137,10 +139,14 @@ export default function App() {
           pendingUrls.current.add(url);
           pushFeed({ id, kind: 'file', name, size, time: Date.now(), direction: 'in', from, status: 'pending', badge, pendingUrl: url });
         }
-        void Promise.all([makeThumbnail(blob, mimeType, name), makeTextSnippet(blob, mimeType, name)]).then(([previewUrl, snippet]) => {
+        void Promise.all([
+          makeThumbnail(blob, mimeType, name),
+          makeTextSnippet(blob, mimeType, name),
+          makeFullTextPreview(blob, mimeType, name),
+        ]).then(([previewUrl, snippet, fullSnippet]) => {
           if (previewUrl) previewUrls.current.add(previewUrl);
           if (!previewUrl && !snippet) return;
-          setFeed(prev => prev.map(entry => (entry.id === id && entry.kind === 'file' ? { ...entry, previewUrl, snippet } : entry)));
+          setFeed(prev => prev.map(entry => (entry.id === id && entry.kind === 'file' ? { ...entry, previewUrl, snippet, fullSnippet } : entry)));
         });
       },
       onChange: () => refresh(n => n + 1),
@@ -193,13 +199,16 @@ export default function App() {
   }, [shareOpen]);
 
   useEffect(() => {
-    if (!settingsOpen) return;
+    if (!settingsOpen && !viewerItem) return;
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setSettingsOpen(false);
+      if (event.key === 'Escape') {
+        setSettingsOpen(false);
+        setViewerItem(null);
+      }
     };
     document.addEventListener('keydown', escape);
     return () => document.removeEventListener('keydown', escape);
-  }, [settingsOpen]);
+  }, [settingsOpen, viewerItem]);
 
   useEffect(() => {
     const input = composerInput.current;
@@ -270,10 +279,14 @@ export default function App() {
         try {
           validateSendFile(file);
           pushFeed({ id, kind: 'file', name, size: file.size, time: Date.now(), direction: 'out', status: 'sending', badge });
-          void Promise.all([makeThumbnail(file, mime, name), makeTextSnippet(file, mime, name)]).then(([previewUrl, snippet]) => {
+          void Promise.all([
+            makeThumbnail(file, mime, name),
+            makeTextSnippet(file, mime, name),
+            makeFullTextPreview(file, mime, name),
+          ]).then(([previewUrl, snippet, fullSnippet]) => {
             if (previewUrl) previewUrls.current.add(previewUrl);
             if (!previewUrl && !snippet) return;
-            setFeed(prev => prev.map(entry => (entry.id === id && entry.kind === 'file' ? { ...entry, previewUrl, snippet } : entry)));
+            setFeed(prev => prev.map(entry => (entry.id === id && entry.kind === 'file' ? { ...entry, previewUrl, snippet, fullSnippet } : entry)));
           });
           await room.sendFile(file);
           setFeed(prev => prev.map(item => (item.id === id && item.kind === 'file' ? { ...item, status: 'sent' } : item)));
@@ -629,8 +642,24 @@ export default function App() {
                 <span className="item-dir">{item.direction === 'out' ? 'Sent' : item.from ?? 'Received'}</span>
                 <span className="item-time">{formatTime(item.time)}</span>
               </div>
-              {item.previewUrl && <img className="preview" src={item.previewUrl} alt={item.name} />}
-              {item.snippet && <pre className="file-snippet">{item.snippet}</pre>}
+              {item.previewUrl && (
+                <img
+                  className="preview zoomable"
+                  src={item.previewUrl}
+                  alt={item.name}
+                  title="Tap to zoom"
+                  onClick={() => setViewerItem(item)}
+                />
+              )}
+              {item.snippet && (
+                <pre
+                  className="file-snippet clickable"
+                  title="Tap to expand"
+                  onClick={() => setViewerItem(item)}
+                >
+                  {item.snippet}
+                </pre>
+              )}
               <div className="file-meta">
                 {!item.previewUrl && <span className="file-badge">{item.badge}</span>}
                 <p>
@@ -660,6 +689,41 @@ export default function App() {
         <p role="status" className="error">
           {message}
         </p>
+      )}
+
+      {viewerItem && (
+        <div
+          className="modal-backdrop viewer-backdrop"
+          onPointerDown={event => {
+            if (event.target === event.currentTarget) setViewerItem(null);
+          }}
+        >
+          <div className="viewer-sheet" role="dialog" aria-modal="true" aria-label={viewerItem.name}>
+            <div className="modal-head">
+              <div className="viewer-title">
+                <strong>{viewerItem.name}</strong>
+                <small>{formatSize(viewerItem.size)}</small>
+              </div>
+              <button className="close-btn" aria-label="Close preview" onClick={() => setViewerItem(null)}>
+                ✕
+              </button>
+            </div>
+            {viewerItem.previewUrl && <img className="viewer-img" src={viewerItem.previewUrl} alt={viewerItem.name} />}
+            {(viewerItem.fullSnippet || viewerItem.snippet) && (
+              <>
+                <pre className="viewer-code">{viewerItem.fullSnippet ?? viewerItem.snippet}</pre>
+                <div className="viewer-actions">
+                  <button
+                    className="action-btn"
+                    onClick={() => copyText(`viewer-${viewerItem.id}`, viewerItem.fullSnippet ?? viewerItem.snippet ?? '')}
+                  >
+                    {copiedId === `viewer-${viewerItem.id}` ? 'Copied ✓' : 'Copy content'}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
       )}
 
       {settingsOpen && (

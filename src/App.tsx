@@ -488,6 +488,7 @@ export default function App() {
     <main className="shell">
       <header>
         <div className="brand-group">
+          <img className="brand-logo" src="/aegis-drop/favicon.svg" alt="" width="20" height="20" />
           <span className="brand">AEGIS DROP</span>
           <span className={`status-pill ${connectedPeers.length > 0 ? 'online' : ''}`}>
             {connectedPeers.length > 0 ? `● ${connectedPeers.length} online` : '○ Waiting…'}

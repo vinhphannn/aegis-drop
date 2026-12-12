@@ -351,8 +351,7 @@ export class OnlineRoom {
 
   private accept(connection: DataConnection) {
     if (this.livePeers.has(connection.peer)) {
-      connection.close();
-      return;
+      this.dropPeer(connection.peer);
     }
     const store = new DirectPeer(this.localDevice);
     this.livePeers.set(connection.peer, { connection, store });

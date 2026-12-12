@@ -325,6 +325,12 @@ article p small { margin-left: 8px; }
   font-size: 12px;
 }
 .action-btn:hover { background: #ffffff14; }
+.action-btn.copied {
+  background: #1c2819;
+  border: 1px solid #4a6343;
+  color: #bce7a1;
+  font-weight: 600;
+}
 
 .modal-backdrop {
   position: fixed;

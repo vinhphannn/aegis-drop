@@ -391,7 +391,6 @@ export default function App() {
       .writeText(value)
       .then(() => {
         setCopiedId(id);
-        setTimeout(() => setCopiedId(current => (current === id ? null : current)), 1500);
       })
       .catch(() => setMessage('Copy failed.'));
   }
@@ -420,7 +419,6 @@ export default function App() {
       })();
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngPromise })]);
       setCopiedId(id);
-      setTimeout(() => setCopiedId(current => (current === id ? null : current)), 1500);
     } catch {
       setMessage('Copy image unavailable.');
     }
@@ -532,13 +530,11 @@ export default function App() {
               {qr && <img src={qr} alt="Room QR code" />}
               <div className="share-actions">
                 <button
-                  className="action-btn primary-chip"
+                  className={`action-btn primary-chip ${copiedId === 'share-link' ? 'copied' : ''}`}
                   disabled={!roomUrl}
-                  onClick={() => {
-                    void navigator.clipboard.writeText(roomUrl).catch(() => setMessage('Copy failed.'));
-                  }}
+                  onClick={() => copyText('share-link', roomUrl)}
                 >
-                  Copy link
+                  {copiedId === 'share-link' ? 'Copied ✓' : 'Copy link'}
                 </button>
                 {roomConfig.mode === 'personal' ? (
                   <button className="action-btn" onClick={() => startTempRoom(1)}>
@@ -663,7 +659,7 @@ export default function App() {
               </div>
               <pre>{item.text}</pre>
               <div className="item-actions">
-                <button className="action-btn" onClick={() => copyText(item.id, item.text)}>
+                <button className={`action-btn ${copiedId === item.id ? 'copied' : ''}`} onClick={() => copyText(item.id, item.text)}>
                   {copiedId === item.id ? 'Copied ✓' : 'Copy'}
                 </button>
               </div>
@@ -710,7 +706,10 @@ export default function App() {
                   {isPreviewImage(item.mimeType, item.name) &&
                     typeof ClipboardItem !== 'undefined' &&
                     typeof navigator.clipboard?.write === 'function' && (
-                      <button className="action-btn" onClick={() => void copyOriginalImage(item.id, item.pendingUrl!, item.mimeType)}>
+                      <button
+                        className={`action-btn ${copiedId === item.id ? 'copied' : ''}`}
+                        onClick={() => void copyOriginalImage(item.id, item.pendingUrl!, item.mimeType)}
+                      >
                         {copiedId === item.id ? 'Copied ✓' : 'Copy'}
                       </button>
                     )}
@@ -755,7 +754,7 @@ export default function App() {
                   typeof navigator.clipboard?.write === 'function' && (
                     <div className="viewer-actions">
                       <button
-                        className="action-btn"
+                        className={`action-btn ${copiedId === `viewer-${viewerItem.id}` ? 'copied' : ''}`}
                         onClick={() => void copyOriginalImage(`viewer-${viewerItem.id}`, viewerItem.pendingUrl!, viewerItem.mimeType)}
                       >
                         {copiedId === `viewer-${viewerItem.id}` ? 'Copied ✓' : 'Copy original'}
@@ -769,7 +768,7 @@ export default function App() {
                 <pre className="viewer-code">{viewerItem.fullSnippet ?? viewerItem.snippet}</pre>
                 <div className="viewer-actions">
                   <button
-                    className="action-btn"
+                    className={`action-btn ${copiedId === `viewer-${viewerItem.id}` ? 'copied' : ''}`}
                     onClick={() => copyText(`viewer-${viewerItem.id}`, viewerItem.fullSnippet ?? viewerItem.snippet ?? '')}
                   >
                     {copiedId === `viewer-${viewerItem.id}` ? 'Copied ✓' : 'Copy content'}

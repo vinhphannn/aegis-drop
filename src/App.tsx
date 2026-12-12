@@ -441,18 +441,31 @@ export default function App() {
           {shareOpen && (
             <div className="popover share" role="dialog" aria-label="Share room link">
               <span className="share-tag">
-                {roomConfig.mode === 'temp' ? `Temp room · ${formatRemaining(roomConfig.expiresAt!, now)} left` : `Room: ${roomConfig.roomId}`}
+                {roomConfig.mode === 'temp'
+                  ? `Guest link · ${formatRemaining(roomConfig.expiresAt!, now)} left`
+                  : `Personal · ${roomConfig.roomId}`}
               </span>
               {qr && <img src={qr} alt="Room QR code" />}
-              <button
-                className="action-btn"
-                disabled={!roomUrl}
-                onClick={() => {
-                  void navigator.clipboard.writeText(roomUrl).catch(() => setMessage('Copy failed.'));
-                }}
-              >
-                Copy link
-              </button>
+              <div className="share-actions">
+                <button
+                  className="action-btn primary-chip"
+                  disabled={!roomUrl}
+                  onClick={() => {
+                    void navigator.clipboard.writeText(roomUrl).catch(() => setMessage('Copy failed.'));
+                  }}
+                >
+                  Copy link
+                </button>
+                {roomConfig.mode === 'personal' ? (
+                  <button className="action-btn" onClick={() => startTempRoom(1)}>
+                    Guest link (1h)
+                  </button>
+                ) : (
+                  <button className="action-btn" onClick={() => returnToPersonal()}>
+                    Back to Personal
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -648,33 +661,6 @@ export default function App() {
                 Save & Connect
               </button>
             </form>
-
-            <div className="settings-section">
-              <div className="section-title">
-                <span>Temporary Guest Share</span>
-              </div>
-              <p className="section-desc">Create an isolated room that expires automatically so guests cannot revisit your personal room.</p>
-              <div className="temp-actions">
-                <button type="button" className="secondary-btn" onClick={() => startTempRoom(1)}>
-                  + Temp Room (1h)
-                </button>
-                <button type="button" className="secondary-btn" onClick={() => startTempRoom(24)}>
-                  + Temp Room (24h)
-                </button>
-                {roomConfig.mode === 'temp' && (
-                  <button
-                    type="button"
-                    className="secondary-btn"
-                    onClick={() => {
-                      returnToPersonal();
-                      setSettingsOpen(false);
-                    }}
-                  >
-                    Back to Personal
-                  </button>
-                )}
-              </div>
-            </div>
 
             <div className="settings-section row-between">
               <div>

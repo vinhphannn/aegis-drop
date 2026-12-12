@@ -157,6 +157,9 @@ export class OnlineRoom {
   private pendingTimers = new Set<ReturnType<typeof setTimeout>>();
   private unsubscribers: (() => void)[] = [];
   private retryTimer?: ReturnType<typeof setInterval>;
+  private heartbeatTimer?: ReturnType<typeof setInterval>;
+  private cleanupListeners?: () => void;
+  private claimingHost = false;
 
   constructor(config: RoomMode, private readonly callbacks: RoomCallbacks) {
     this.mode = config.mode;
@@ -177,16 +180,28 @@ export class OnlineRoom {
 
     const setup = (current: Peer) => {
       current.on('open', () => {
-        if (this.alive && !this.isHost) this.connectTo(this.hostId);
+        if (!this.alive || current !== this.peer) return;
+        this.claimingHost = false;
+        if (!this.isHost) this.connectTo(this.hostId);
       });
       current.on('connection', conn => this.accept(conn));
+      current.on('disconnected', () => {
+        if (this.alive && current === this.peer && !current.destroyed) {
+          current.reconnect();
+        }
+      });
       current.on('error', error => {
         if (!this.alive || current !== this.peer) return;
         if (this.isHost && error.type === 'unavailable-id') {
           current.destroy();
           this.isHost = false;
+          this.claimingHost = false;
           this.peer = new Peer(options);
           setup(this.peer);
+        } else if (!this.isHost && error.type === 'peer-unavailable') {
+          this.scheduleHostClaim(setup, options);
+        } else if (error.type === 'network' || error.type === 'server-error' || error.type === 'socket-error') {
+          this.callbacks.onError('Reconnecting…');
         } else {
           this.callbacks.onError('Connection unavailable.');
         }
@@ -197,13 +212,133 @@ export class OnlineRoom {
     setup(this.peer);
 
     this.retryTimer = setInterval(() => {
-      if (!this.alive || !this.peer || this.peer.destroyed) return;
+      if (!this.alive || !this.peer || this.claimingHost) return;
+      if (this.peer.destroyed) {
+        this.isHost = true;
+        this.peer = new Peer(this.hostId, options);
+        setup(this.peer);
+        return;
+      }
       if (this.peer.disconnected) {
         this.peer.reconnect();
         return;
       }
-      if (!this.isHost && this.peer.open) this.connectTo(this.hostId);
-    }, 3000);
+      if (!this.isHost && this.peer.open && !this.livePeers.has(this.hostId)) {
+        this.connectTo(this.hostId);
+      }
+    }, 1500);
+
+    this.heartbeatTimer = setInterval(() => {
+      if (!this.alive) return;
+      const now = Date.now();
+      for (const [peerId, entry] of [...this.livePeers.entries()]) {
+        const snap = entry.store.getSnapshot();
+        if (snap.status !== 'connected') continue;
+        const iceState = entry.connection.peerConnection?.iceConnectionState;
+        if (iceState === 'failed' || iceState === 'closed' || entry.store.getDataChannelState() !== 'open') {
+          this.dropPeer(peerId);
+          continue;
+        }
+        if (now - entry.store.lastSeen > 10000 && !snap.sending && !snap.receiving) {
+          this.dropPeer(peerId);
+          continue;
+        }
+        entry.store.sendPing();
+      }
+    }, 4000);
+
+    const onWake = () => {
+      if (!this.alive) return;
+      if (document.visibilityState === 'hidden') return;
+      this.wakeUp(setup, options);
+    };
+    const onBye = () => {
+      for (const [, entry] of this.livePeers) entry.store.sendBye();
+      this.peer?.destroy();
+    };
+
+    document.addEventListener('visibilitychange', onWake);
+    window.addEventListener('focus', onWake);
+    window.addEventListener('pageshow', onWake);
+    window.addEventListener('online', onWake);
+    window.addEventListener('pagehide', onBye);
+    window.addEventListener('beforeunload', onBye);
+    this.cleanupListeners = () => {
+      document.removeEventListener('visibilitychange', onWake);
+      window.removeEventListener('focus', onWake);
+      window.removeEventListener('pageshow', onWake);
+      window.removeEventListener('online', onWake);
+      window.removeEventListener('pagehide', onBye);
+      window.removeEventListener('beforeunload', onBye);
+    };
+  }
+
+  private scheduleHostClaim(setup: (current: Peer) => void, options: { config: { iceServers: { urls: string }[] } }) {
+    if (!this.alive || this.isHost || this.claimingHost) return;
+    this.claimingHost = true;
+    const jitter = 200 + Math.floor(Math.random() * 400);
+    const timer = setTimeout(() => {
+      this.pendingTimers.delete(timer);
+      if (!this.alive || this.isHost) {
+        this.claimingHost = false;
+        return;
+      }
+      // Keep existing direct peer connections? Reset cleanly to take over HOST_ID
+      for (const [id] of [...this.livePeers.entries()]) this.dropPeer(id);
+      this.peer?.destroy();
+      this.isHost = true;
+      this.peer = new Peer(this.hostId, options);
+      setup(this.peer);
+    }, jitter);
+    this.pendingTimers.add(timer);
+  }
+
+  private wakeUp(setup: (current: Peer) => void, options: { config: { iceServers: { urls: string }[] } }) {
+    if (!this.alive) return;
+    // Drop any stale/broken connections immediately
+    for (const [peerId, entry] of [...this.livePeers.entries()]) {
+      const iceState = entry.connection.peerConnection?.iceConnectionState;
+      const dcState = entry.store.getDataChannelState();
+      if (iceState === 'failed' || iceState === 'closed' || (entry.store.getSnapshot().status === 'connected' && dcState !== 'open')) {
+        this.dropPeer(peerId);
+      } else if (entry.store.getSnapshot().status === 'connected') {
+        const probeAt = Date.now();
+        entry.store.sendPing();
+        const checkTimer = setTimeout(() => {
+          this.pendingTimers.delete(checkTimer);
+          const current = this.livePeers.get(peerId);
+          if (this.alive && current && current.store.lastSeen < probeAt) {
+            this.dropPeer(peerId);
+            if (!this.isHost && this.peer?.open) this.connectTo(this.hostId);
+          }
+        }, 2500);
+        this.pendingTimers.add(checkTimer);
+      }
+    }
+
+    if (!this.peer || this.peer.destroyed) {
+      this.isHost = true;
+      this.claimingHost = false;
+      this.peer = new Peer(this.hostId, options);
+      setup(this.peer);
+      return;
+    }
+    if (this.peer.disconnected) {
+      this.peer.reconnect();
+    } else if (!this.isHost && this.peer.open && !this.livePeers.has(this.hostId)) {
+      this.connectTo(this.hostId);
+    }
+  }
+
+  private dropPeer(peerId: string) {
+    const entry = this.livePeers.get(peerId);
+    if (!entry) return;
+    this.livePeers.delete(peerId);
+    entry.store.disconnect();
+    if (this.alive) {
+      this.broadcastPeers();
+      this.callbacks.onChange();
+    }
   }
 
   private connectTo(id: string) {
@@ -238,6 +373,11 @@ export class OnlineRoom {
     store.onFile = event => {
       this.callbacks.onFile({ ...event, from: store.getSnapshot().device?.label ?? 'Device' });
     };
+    store.onBye = () => {
+      if (this.livePeers.get(connection.peer)?.connection === connection) {
+        this.dropPeer(connection.peer);
+      }
+    };
     if (connection.peer === this.hostId) {
       store.onPeers = ids => {
         for (const id of ids) {
@@ -248,9 +388,25 @@ export class OnlineRoom {
 
     const timeout = setTimeout(() => {
       this.pendingTimers.delete(timeout);
-      if (store.getSnapshot().status !== 'connected') connection.close();
-    }, 12000);
+      if (store.getSnapshot().status !== 'connected') {
+        if (this.livePeers.get(connection.peer)?.connection === connection) {
+          this.livePeers.delete(connection.peer);
+        }
+        connection.close();
+      }
+    }, 6000);
     this.pendingTimers.add(timeout);
+
+    const pc = connection.peerConnection;
+    const onIceChange = () => {
+      if (!this.alive) return;
+      if (pc?.iceConnectionState === 'failed' || pc?.iceConnectionState === 'closed') {
+        if (this.livePeers.get(connection.peer)?.connection === connection) {
+          this.dropPeer(connection.peer);
+        }
+      }
+    };
+    pc?.addEventListener('iceconnectionstatechange', onIceChange);
 
     let previous = store.getSnapshot().status;
     this.unsubscribers.push(
@@ -284,13 +440,9 @@ export class OnlineRoom {
     connection.on('close', () => {
       clearTimeout(timeout);
       this.pendingTimers.delete(timeout);
+      pc?.removeEventListener('iceconnectionstatechange', onIceChange);
       if (this.livePeers.get(connection.peer)?.connection === connection) {
-        this.livePeers.delete(connection.peer);
-        store.disconnect();
-        if (this.alive) {
-          this.broadcastPeers();
-          this.callbacks.onChange();
-        }
+        this.dropPeer(connection.peer);
       }
     });
 
@@ -333,9 +485,14 @@ export class OnlineRoom {
   dispose() {
     this.alive = false;
     clearInterval(this.retryTimer);
+    clearInterval(this.heartbeatTimer);
+    this.cleanupListeners?.();
     this.pendingTimers.forEach(clearTimeout);
     this.unsubscribers.forEach(off => off());
-    for (const [, entry] of this.livePeers) entry.store.disconnect();
+    for (const [, entry] of this.livePeers) {
+      entry.store.sendBye();
+      entry.store.disconnect();
+    }
     this.livePeers.clear();
     this.peer?.destroy();
   }

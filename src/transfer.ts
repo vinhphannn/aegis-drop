@@ -79,6 +79,8 @@ export class DirectPeer {
   onText?: (event: { id: string; text: string }) => void;
   onFile?: (event: ReceivedFileEvent) => void;
   onPeers?: (peers: string[]) => void;
+  onBye?: () => void;
+  lastSeen = Date.now();
 
   constructor(private readonly localDevice?: { id: string; label: string }) {}
 
@@ -136,6 +138,30 @@ export class DirectPeer {
   sendPeers(peers: string[]) {
     this.ready();
     this.control({ type: 'peers', peers });
+  }
+
+  sendPing() {
+    if (this.hello && this.channel?.readyState === 'open') {
+      try {
+        this.control({ type: 'ping' });
+      } catch {
+        // Ignore if closing
+      }
+    }
+  }
+
+  sendBye() {
+    if (this.channel?.readyState === 'open') {
+      try {
+        this.control({ type: 'bye' });
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  getDataChannelState(): RTCDataChannelState | undefined {
+    return this.channel?.readyState;
   }
 
   connect(connection: import('peerjs').DataConnection, session: string) {
@@ -201,6 +227,7 @@ export class DirectPeer {
   }
 
   private receive(data: unknown, epoch: number) {
+    this.lastSeen = Date.now();
     if (typeof data !== 'string') {
       check(
         this.hello &&
@@ -250,11 +277,27 @@ export class DirectPeer {
         );
       }
       this.hello = true;
+      this.lastSeen = Date.now();
       this.update({ status: 'connected', error: null, device: value.device });
       return;
     }
 
     check(this.hello);
+
+    if (value.type === 'ping') {
+      this.control({ type: 'pong' });
+      return;
+    }
+
+    if (value.type === 'pong') {
+      return;
+    }
+
+    if (value.type === 'bye') {
+      this.onBye?.();
+      this.disconnect();
+      return;
+    }
 
     if (value.type === 'peers') {
       check(Array.isArray(value.peers) && value.peers.length <= 64 && value.peers.every((id: unknown) => typeof id === 'string' && id.length <= 128));

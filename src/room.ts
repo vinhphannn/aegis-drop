@@ -207,7 +207,7 @@ export class OnlineRoom {
             this.scheduleHostClaim(setup, options);
           }
         } else if (error.type === 'network' || error.type === 'server-error' || error.type === 'socket-error') {
-          if (this.livePeers.size === 0) this.callbacks.onError('Reconnecting…');
+          // Silent background reconnect; header status pill already reflects online/waiting state.
         }
       });
     };

@@ -9,11 +9,8 @@
 * { box-sizing: border-box; }
 html, body {
   margin: 0;
-  overflow-x: hidden;
-  overscroll-behavior: none;
-  touch-action: manipulation;
 }
-.shell { max-width: 760px; min-height: 100svh; margin: auto; padding: 28px 20px; overflow-x: hidden; }
+.shell { max-width: 760px; min-height: 100svh; margin: auto; padding: 28px 20px; overflow-x: clip; }
 
 header {
   display: flex;

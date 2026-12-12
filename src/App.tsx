@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { OnlineRoom } from './room';
+import {
+  OnlineRoom,
+  deriveRoomKey,
+  isValidRoomId,
+  loadPersonalRoom,
+  normalizeRoomId,
+  randomRoomId,
+  resolveInitialRoom,
+  savePersonalRoom,
+} from './room';
+import type { RoomMode } from './room';
 import { validateSendFile } from './transfer';
 import { fileBadge, makeTextSnippet, makeThumbnail } from './preview';
 
@@ -30,6 +40,16 @@ function formatTime(ts: number) {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+function formatRemaining(expiresAt: number, now: number) {
+  const mins = Math.max(0, Math.ceil((expiresAt - now) / 60000));
+  if (mins >= 60) {
+    const hrs = Math.floor(mins / 60);
+    const rem = mins % 60;
+    return rem ? `${hrs}h ${rem}m` : `${hrs}h`;
+  }
+  return `${mins}m`;
+}
+
 function triggerDownload(url: string, filename: string, revokeAfterMs = 1000) {
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -41,6 +61,10 @@ function triggerDownload(url: string, filename: string, revokeAfterMs = 1000) {
 }
 
 export default function App() {
+  const initialRef = useRef<ReturnType<typeof resolveInitialRoom> | null>(null);
+  if (!initialRef.current) initialRef.current = resolveInitialRoom();
+
+  const [roomConfig, setRoomConfig] = useState<RoomMode>(initialRef.current.config);
   const [text, setText] = useState('');
   const [feed, setFeed] = useState<FeedItem[]>([]);
   const [autoSave, setAutoSave] = useState(false);
@@ -51,9 +75,20 @@ export default function App() {
   const [qr, setQr] = useState('');
   const [roomUrl, setRoomUrl] = useState('');
   const [shareOpen, setShareOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const savedPersonal = loadPersonalRoom();
+  const [roomInput, setRoomInput] = useState(savedPersonal?.roomId ?? initialRef.current.config.roomId);
+  const [pinInput, setPinInput] = useState('');
+  const [hasSavedPin, setHasSavedPin] = useState(!!savedPersonal?.roomKey);
+  const [settingsError, setSettingsError] = useState('');
+
   const [dragging, setDragging] = useState(false);
   const [sending, setSending] = useState(false);
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState(
+    initialRef.current.expiredLink ? 'Temporary link expired. Switched back to your personal room.' : '',
+  );
+  const [now, setNow] = useState(() => Date.now());
   const [, refresh] = useState(0);
 
   const roomRef = useRef<OnlineRoom | null>(null);
@@ -87,7 +122,7 @@ export default function App() {
   }
 
   useEffect(() => {
-    const room = new OnlineRoom({
+    const room = new OnlineRoom(roomConfig, {
       onText: ({ id, text: incomingText, from }) => {
         pushFeed({ id, kind: 'text', text: incomingText, time: Date.now(), direction: 'in', from });
       },
@@ -126,7 +161,19 @@ export default function App() {
       room.dispose();
       roomRef.current = null;
     };
-  }, []);
+  }, [roomConfig]);
+
+  useEffect(() => {
+    if (roomConfig.mode !== 'temp' || !roomConfig.expiresAt) return;
+    const timer = setInterval(() => {
+      const currentNow = Date.now();
+      setNow(currentNow);
+      if (currentNow >= roomConfig.expiresAt!) {
+        returnToPersonal('Temporary room expired. Returned to your personal room.');
+      }
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [roomConfig]);
 
   useEffect(() => {
     if (!shareOpen) return;
@@ -145,11 +192,58 @@ export default function App() {
   }, [shareOpen]);
 
   useEffect(() => {
+    if (!settingsOpen) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSettingsOpen(false);
+    };
+    document.addEventListener('keydown', escape);
+    return () => document.removeEventListener('keydown', escape);
+  }, [settingsOpen]);
+
+  useEffect(() => {
     const input = composerInput.current;
     if (!input) return;
     input.style.height = 'auto';
     input.style.height = `${Math.min(128, Math.max(36, input.scrollHeight))}px`;
   }, [text]);
+
+  function returnToPersonal(notice = '') {
+    const saved = loadPersonalRoom() ?? { roomId: randomRoomId(), roomKey: '' };
+    savePersonalRoom(saved);
+    setFeed([]);
+    setMessage(notice);
+    setRoomConfig({ mode: 'personal', ...saved });
+  }
+
+  async function savePersonalSettings(event: React.FormEvent) {
+    event.preventDefault();
+    const cleanRoom = normalizeRoomId(roomInput);
+    if (!isValidRoomId(cleanRoom)) {
+      setSettingsError('Room name must be 3–24 chars (a-z, 0-9, -, _).');
+      return;
+    }
+    const key = pinInput.trim() ? await deriveRoomKey(cleanRoom, pinInput) : '';
+    savePersonalRoom({ roomId: cleanRoom, roomKey: key });
+    setRoomInput(cleanRoom);
+    setPinInput('');
+    setHasSavedPin(!!key);
+    setSettingsError('');
+    setFeed([]);
+    setMessage('');
+    setRoomConfig({ mode: 'personal', roomId: cleanRoom, roomKey: key });
+    setSettingsOpen(false);
+  }
+
+  function startTempRoom(hours: number) {
+    const tempId = randomRoomId('tmp-');
+    const expiresAt = Date.now() + hours * 3600 * 1000;
+    setNow(Date.now());
+    setFeed([]);
+    setMessage('');
+    setRoomConfig({ mode: 'temp', roomId: tempId, roomKey: '', expiresAt });
+    setSettingsOpen(false);
+    setShareOpen(true);
+  }
 
   async function sendFiles(list: File[]) {
     if (!list.length) return;
@@ -317,22 +411,40 @@ export default function App() {
         </div>
         <div className="header-actions" ref={panelRoot}>
           <button
-            className={`toggle-btn ${autoSave ? 'active' : ''}`}
-            aria-pressed={autoSave}
-            onClick={() => setAutoSave(v => !v)}
-            title="Automatically download received files without keeping them in memory"
+            className="header-btn"
+            aria-expanded={shareOpen}
+            onClick={() => {
+              setShareOpen(v => !v);
+              setSettingsOpen(false);
+            }}
           >
-            Auto-save: {autoSave ? 'ON' : 'OFF'}
-          </button>
-          <button aria-expanded={shareOpen} onClick={() => setShareOpen(v => !v)}>
             Share
           </button>
-          {feed.length > 0 && <button onClick={clearFeed}>Clear</button>}
+          <button
+            className="header-btn"
+            aria-expanded={settingsOpen}
+            onClick={() => {
+              setSettingsOpen(true);
+              setShareOpen(false);
+              setSettingsError('');
+            }}
+          >
+            Settings
+          </button>
+          {feed.length > 0 && (
+            <button className="header-btn" onClick={clearFeed}>
+              Clear
+            </button>
+          )}
 
           {shareOpen && (
             <div className="popover share" role="dialog" aria-label="Share room link">
+              <span className="share-tag">
+                {roomConfig.mode === 'temp' ? `Temp room · ${formatRemaining(roomConfig.expiresAt!, now)} left` : `Room: ${roomConfig.roomId}`}
+              </span>
               {qr && <img src={qr} alt="Room QR code" />}
               <button
+                className="action-btn"
                 disabled={!roomUrl}
                 onClick={() => {
                   void navigator.clipboard.writeText(roomUrl).catch(() => setMessage('Copy failed.'));
@@ -344,6 +456,17 @@ export default function App() {
           )}
         </div>
       </header>
+
+      {roomConfig.mode === 'temp' && roomConfig.expiresAt && (
+        <div className="temp-banner" role="status">
+          <span>
+            ⏱ Temporary room <strong>{roomConfig.roomId}</strong> · expires in {formatRemaining(roomConfig.expiresAt, now)}
+          </span>
+          <button className="banner-btn" onClick={() => returnToPersonal()}>
+            Back to Personal
+          </button>
+        </div>
+      )}
 
       <section className="online-bar" aria-label="Online devices">
         <span className="device-chip self">● {roomRef.current?.localDevice.label ?? 'This device'} (You)</span>
@@ -473,6 +596,102 @@ export default function App() {
         <p role="status" className="error">
           {message}
         </p>
+      )}
+
+      {settingsOpen && (
+        <div
+          className="modal-backdrop"
+          onPointerDown={event => {
+            if (event.target === event.currentTarget) setSettingsOpen(false);
+          }}
+        >
+          <div className="modal-sheet" role="dialog" aria-modal="true" aria-label="Settings">
+            <div className="modal-head">
+              <h2>Settings</h2>
+              <button className="close-btn" aria-label="Close settings" onClick={() => setSettingsOpen(false)}>
+                ✕
+              </button>
+            </div>
+
+            <form className="settings-section" onSubmit={savePersonalSettings}>
+              <div className="section-title">
+                <span>Personal Room</span>
+                {hasSavedPin && <span className="pin-badge">PIN active ✓</span>}
+              </div>
+              <p className="section-desc">Saved on this device so you can pin the app and reconnect automatically.</p>
+              <div className="field-row">
+                <label>
+                  <span>Room code</span>
+                  <input
+                    type="text"
+                    value={roomInput}
+                    onChange={e => setRoomInput(e.target.value)}
+                    placeholder="e.g. nha-tui"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                  />
+                </label>
+                <label>
+                  <span>PIN (optional)</span>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    value={pinInput}
+                    onChange={e => setPinInput(e.target.value)}
+                    placeholder={hasSavedPin ? 'Enter new PIN or leave blank to clear' : 'Optional PIN'}
+                  />
+                </label>
+              </div>
+              {settingsError && <p className="settings-error">{settingsError}</p>}
+              <button type="submit" className="primary-btn">
+                Save & Connect
+              </button>
+            </form>
+
+            <div className="settings-section">
+              <div className="section-title">
+                <span>Temporary Guest Share</span>
+              </div>
+              <p className="section-desc">Create an isolated room that expires automatically so guests cannot revisit your personal room.</p>
+              <div className="temp-actions">
+                <button type="button" className="secondary-btn" onClick={() => startTempRoom(1)}>
+                  + Temp Room (1h)
+                </button>
+                <button type="button" className="secondary-btn" onClick={() => startTempRoom(24)}>
+                  + Temp Room (24h)
+                </button>
+                {roomConfig.mode === 'temp' && (
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    onClick={() => {
+                      returnToPersonal();
+                      setSettingsOpen(false);
+                    }}
+                  >
+                    Back to Personal
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="settings-section row-between">
+              <div>
+                <div className="section-title">Auto-save files</div>
+                <p className="section-desc">Download incoming files automatically without clicking Save.</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoSave}
+                className={`switch ${autoSave ? 'on' : ''}`}
+                onClick={() => setAutoSave(v => !v)}
+              >
+                <span className="switch-thumb" />
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </main>
   );

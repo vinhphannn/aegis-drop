@@ -4,15 +4,105 @@ import { DirectPeer } from './transfer';
 import type { ReceivedFileEvent } from './transfer';
 
 const ROOM_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+const STORAGE_KEY = 'aegis-drop-room-v1';
+const ROOM_RE = /^[a-z0-9][a-z0-9_-]{2,23}$/;
 
-export function getOrCreateRoomId(): string {
-  const match = location.hash.match(/^#r=([a-z0-9]{4,16})$/);
-  if (match) return match[1];
+export interface PersonalRoomConfig {
+  roomId: string;
+  roomKey: string;
+}
+
+export interface RoomMode {
+  mode: 'personal' | 'temp';
+  roomId: string;
+  roomKey: string;
+  expiresAt?: number;
+}
+
+export function randomRoomId(prefix = ''): string {
   const bytes = new Uint8Array(6);
   crypto.getRandomValues(bytes);
-  const id = Array.from(bytes, b => ROOM_ALPHABET[b % ROOM_ALPHABET.length]).join('');
-  history.replaceState(null, '', `#r=${id}`);
-  return id;
+  return prefix + Array.from(bytes, b => ROOM_ALPHABET[b % ROOM_ALPHABET.length]).join('');
+}
+
+export function normalizeRoomId(raw: string): string {
+  return raw.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+}
+
+export function isValidRoomId(id: string): boolean {
+  return ROOM_RE.test(id);
+}
+
+export async function deriveRoomKey(roomId: string, pin: string): Promise<string> {
+  const cleanPin = pin.trim();
+  if (!cleanPin) return '';
+  const data = new TextEncoder().encode(`aegis-drop-v1:${roomId}:${cleanPin}`);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function loadPersonalRoom(): PersonalRoomConfig | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.roomId === 'string' && isValidRoomId(parsed.roomId)) {
+      return { roomId: parsed.roomId, roomKey: typeof parsed.roomKey === 'string' ? parsed.roomKey : '' };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
+export function savePersonalRoom(config: PersonalRoomConfig) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function parseHashRoom(): { roomId: string; expiresAt?: number; expired: boolean } | null {
+  const hash = location.hash.startsWith('#') ? location.hash.slice(1) : location.hash;
+  if (!hash) return null;
+  const params = new URLSearchParams(hash);
+  const r = params.get('r');
+  if (!r || !isValidRoomId(r)) return null;
+  const expRaw = params.get('exp');
+  if (expRaw !== null) {
+    const exp = Number(expRaw);
+    if (!Number.isFinite(exp) || exp <= 0) return null;
+    return { roomId: r, expiresAt: exp, expired: Date.now() >= exp };
+  }
+  return { roomId: r, expired: false };
+}
+
+export function resolveInitialRoom(): { config: RoomMode; expiredLink: boolean } {
+  const fromHash = parseHashRoom();
+  const saved = loadPersonalRoom();
+
+  if (fromHash) {
+    if (fromHash.expired) {
+      const fallback = saved ?? { roomId: randomRoomId(), roomKey: '' };
+      if (!saved) savePersonalRoom(fallback);
+      history.replaceState(null, '', `#r=${fallback.roomId}`);
+      return { config: { mode: 'personal', ...fallback }, expiredLink: true };
+    }
+    if (fromHash.expiresAt) {
+      return {
+        config: { mode: 'temp', roomId: fromHash.roomId, roomKey: '', expiresAt: fromHash.expiresAt },
+        expiredLink: false,
+      };
+    }
+    const matchingKey = saved && saved.roomId === fromHash.roomId ? saved.roomKey : '';
+    return { config: { mode: 'personal', roomId: fromHash.roomId, roomKey: matchingKey }, expiredLink: false };
+  }
+
+  const personal = saved ?? { roomId: randomRoomId(), roomKey: '' };
+  if (!saved) savePersonalRoom(personal);
+  history.replaceState(null, '', `#r=${personal.roomId}`);
+  return { config: { mode: 'personal', ...personal }, expiredLink: false };
 }
 
 export function deviceLabel(id: string): string {
@@ -51,6 +141,9 @@ export interface RoomCallbacks {
 
 export class OnlineRoom {
   readonly roomId: string;
+  readonly roomKey: string;
+  readonly mode: 'personal' | 'temp';
+  readonly expiresAt?: number;
   readonly roomUrl: string;
   readonly localDevice = (() => {
     const id = crypto.randomUUID();
@@ -65,10 +158,17 @@ export class OnlineRoom {
   private unsubscribers: (() => void)[] = [];
   private retryTimer?: ReturnType<typeof setInterval>;
 
-  constructor(private readonly callbacks: RoomCallbacks) {
-    this.roomId = getOrCreateRoomId();
-    this.roomUrl = `${location.origin}${location.pathname}#r=${this.roomId}`;
-    this.hostId = `aegis-drop-r4-${this.roomId}`;
+  constructor(config: RoomMode, private readonly callbacks: RoomCallbacks) {
+    this.mode = config.mode;
+    this.roomId = config.roomId;
+    this.roomKey = config.roomKey;
+    this.expiresAt = config.expiresAt;
+    const hash = config.expiresAt ? `#r=${this.roomId}&exp=${config.expiresAt}` : `#r=${this.roomId}`;
+    history.replaceState(null, '', hash);
+    this.roomUrl = `${location.origin}${location.pathname}${hash}`;
+    this.hostId = this.roomKey
+      ? `aegis-drop-r5-${this.roomId}-${this.roomKey.slice(0, 12)}`
+      : `aegis-drop-r5-${this.roomId}`;
     this.start();
   }
 

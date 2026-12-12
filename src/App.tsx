@@ -548,7 +548,7 @@ export default function App() {
       <section className="items">
         {feed.map(item =>
           item.kind === 'text' ? (
-            <article className="item-text" key={item.id}>
+            <article className={`item-text dir-${item.direction}`} key={item.id}>
               <div className="item-head">
                 <span className="item-dir">{item.direction === 'out' ? 'Sent' : item.from ?? 'Received'}</span>
                 <span className="item-time">{formatTime(item.time)}</span>
@@ -561,7 +561,7 @@ export default function App() {
               </div>
             </article>
           ) : (
-            <article className={item.previewUrl ? 'item-image' : 'item-file'} key={item.id}>
+            <article className={`${item.previewUrl ? 'item-image' : 'item-file'} dir-${item.direction}`} key={item.id}>
               <div className="item-head">
                 <span className="item-dir">{item.direction === 'out' ? 'Sent' : item.from ?? 'Received'}</span>
                 <span className="item-time">{formatTime(item.time)}</span>

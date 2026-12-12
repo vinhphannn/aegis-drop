@@ -15,11 +15,31 @@ export function getOrCreateRoomId(): string {
   return id;
 }
 
-export function deviceLabel(): string {
+export function deviceLabel(id: string): string {
   const ua = navigator.userAgent;
-  const device = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : 'Desktop';
-  const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
-  return `${device} ${browser}`;
+  const device = /iPhone/.test(ua)
+    ? 'iPhone'
+    : /iPad/.test(ua)
+      ? 'iPad'
+      : /Android/.test(ua)
+        ? 'Android'
+        : /Macintosh|Mac OS X/.test(ua)
+          ? 'Mac'
+          : /Windows/.test(ua)
+            ? 'Windows'
+            : /Linux/.test(ua)
+              ? 'Linux'
+              : 'Desktop';
+  const browser = /Edg\//.test(ua)
+    ? 'Edge'
+    : /Firefox\//.test(ua)
+      ? 'Firefox'
+      : /Chrome\//.test(ua)
+        ? 'Chrome'
+        : /Safari\//.test(ua)
+          ? 'Safari'
+          : 'Browser';
+  return `${device} ${browser} · ${id.slice(0, 4)}`;
 }
 
 export interface RoomCallbacks {
@@ -32,7 +52,10 @@ export interface RoomCallbacks {
 export class OnlineRoom {
   readonly roomId: string;
   readonly roomUrl: string;
-  readonly localDevice = { id: crypto.randomUUID(), label: deviceLabel() };
+  readonly localDevice = (() => {
+    const id = crypto.randomUUID();
+    return { id, label: deviceLabel(id) };
+  })();
   private hostId: string;
   private peer?: Peer;
   private isHost = true;

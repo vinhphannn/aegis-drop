@@ -21,7 +21,7 @@ header {
   margin-bottom: 18px;
 }
 .brand-group { display: flex; align-items: center; gap: 10px; }
-.brand-logo { display: block; width: 20px; height: 20px; flex-shrink: 0; }
+.brand-logo { display: block; width: 22px; height: 20px; object-fit: contain; flex-shrink: 0; }
 .brand { font-size: 14px; font-weight: 700; letter-spacing: 2px; }
 .status-pill {
   font-size: 12px;

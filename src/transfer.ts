@@ -193,10 +193,13 @@ export class DirectPeer {
     };
     channel.addEventListener('open', opened);
     channel.addEventListener('close', () => {
-      if (epoch === this.epoch) this.fail(new Error('Connection closed.'));
+      if (epoch === this.epoch) this.disconnect();
     });
     channel.addEventListener('error', () => {
-      if (epoch === this.epoch) this.fail(new Error('Data transfer failed.'));
+      if (epoch === this.epoch) {
+        if (this.state.sending || this.incoming) this.fail(new Error('Data transfer failed.'));
+        else this.disconnect();
+      }
     });
     channel.addEventListener('message', event => {
       if (epoch === this.epoch) {

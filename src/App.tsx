@@ -12,7 +12,7 @@ import {
 } from './room';
 import type { RoomMode } from './room';
 import { validateSendFile } from './transfer';
-import { fileBadge, makeFullTextPreview, makeTextSnippet, makeThumbnail } from './preview';
+import { fileBadge, isPreviewImage, makeFullTextPreview, makeTextSnippet, makeThumbnail } from './preview';
 
 type FeedItem =
   | { id: string; kind: 'text'; text: string; time: number; direction: 'in' | 'out'; from?: string }
@@ -20,6 +20,7 @@ type FeedItem =
       id: string;
       kind: 'file';
       name: string;
+      mimeType: string;
       size: number;
       time: number;
       direction: 'in' | 'out';
@@ -134,10 +135,10 @@ export default function App() {
         const isAuto = autoSaveRef.current;
         if (isAuto) {
           triggerDownload(url, name, 1000);
-          pushFeed({ id, kind: 'file', name, size, time: Date.now(), direction: 'in', from, status: 'saved', badge });
+          pushFeed({ id, kind: 'file', name, mimeType, size, time: Date.now(), direction: 'in', from, status: 'saved', badge });
         } else {
           pendingUrls.current.add(url);
-          pushFeed({ id, kind: 'file', name, size, time: Date.now(), direction: 'in', from, status: 'pending', badge, pendingUrl: url });
+          pushFeed({ id, kind: 'file', name, mimeType, size, time: Date.now(), direction: 'in', from, status: 'pending', badge, pendingUrl: url });
         }
         void Promise.all([
           makeThumbnail(blob, mimeType, name),
@@ -278,7 +279,7 @@ export default function App() {
         const badge = fileBadge(mime, name);
         try {
           validateSendFile(file);
-          pushFeed({ id, kind: 'file', name, size: file.size, time: Date.now(), direction: 'out', status: 'sending', badge });
+          pushFeed({ id, kind: 'file', name, mimeType: mime, size: file.size, time: Date.now(), direction: 'out', status: 'sending', badge });
           void Promise.all([
             makeThumbnail(file, mime, name),
             makeTextSnippet(file, mime, name),
@@ -393,6 +394,36 @@ export default function App() {
         setTimeout(() => setCopiedId(current => (current === id ? null : current)), 1500);
       })
       .catch(() => setMessage('Copy failed.'));
+  }
+
+  async function copyOriginalImage(id: string, url: string, mimeType: string) {
+    try {
+      const pngPromise = (async () => {
+        const res = await fetch(url);
+        const blob = await res.blob();
+        if (mimeType === 'image/png') return blob;
+        const imgUrl = URL.createObjectURL(blob);
+        try {
+          const img = new Image();
+          img.src = imgUrl;
+          await img.decode();
+          const canvas = document.createElement('canvas');
+          canvas.width = img.naturalWidth;
+          canvas.height = img.naturalHeight;
+          canvas.getContext('2d')!.drawImage(img, 0, 0);
+          return await new Promise<Blob>((resolve, reject) =>
+            canvas.toBlob(b => (b ? resolve(b) : reject(new Error('PNG encode failed'))), 'image/png'),
+          );
+        } finally {
+          URL.revokeObjectURL(imgUrl);
+        }
+      })();
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngPromise })]);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(current => (current === id ? null : current)), 1500);
+    } catch {
+      setMessage('Copy image unavailable.');
+    }
   }
 
   function savePendingFile(item: Extract<FeedItem, { kind: 'file' }>) {
@@ -675,6 +706,13 @@ export default function App() {
               </p>
               {item.status === 'pending' && item.pendingUrl && (
                 <div className="item-actions">
+                  {isPreviewImage(item.mimeType, item.name) &&
+                    typeof ClipboardItem !== 'undefined' &&
+                    typeof navigator.clipboard?.write === 'function' && (
+                      <button className="action-btn" onClick={() => void copyOriginalImage(item.id, item.pendingUrl!, item.mimeType)}>
+                        {copiedId === item.id ? 'Copied ✓' : 'Copy'}
+                      </button>
+                    )}
                   <button className="action-btn" onClick={() => savePendingFile(item)}>
                     Save
                   </button>
@@ -708,7 +746,23 @@ export default function App() {
                 ✕
               </button>
             </div>
-            {viewerItem.previewUrl && <img className="viewer-img" src={viewerItem.previewUrl} alt={viewerItem.name} />}
+            {viewerItem.previewUrl && (
+              <>
+                <img className="viewer-img" src={viewerItem.previewUrl} alt={viewerItem.name} />
+                {viewerItem.pendingUrl &&
+                  typeof ClipboardItem !== 'undefined' &&
+                  typeof navigator.clipboard?.write === 'function' && (
+                    <div className="viewer-actions">
+                      <button
+                        className="action-btn"
+                        onClick={() => void copyOriginalImage(`viewer-${viewerItem.id}`, viewerItem.pendingUrl!, viewerItem.mimeType)}
+                      >
+                        {copiedId === `viewer-${viewerItem.id}` ? 'Copied ✓' : 'Copy original'}
+                      </button>
+                    </div>
+                  )}
+              </>
+            )}
             {(viewerItem.fullSnippet || viewerItem.snippet) && (
               <>
                 <pre className="viewer-code">{viewerItem.fullSnippet ?? viewerItem.snippet}</pre>

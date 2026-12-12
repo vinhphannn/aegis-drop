@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { OnlineRoom } from './room';
 import { validateSendFile } from './transfer';
+import { fileBadge, makeTextSnippet, makeThumbnail } from './preview';
 
 type FeedItem =
   | { id: string; kind: 'text'; text: string; time: number; direction: 'in' | 'out'; from?: string }
@@ -14,6 +15,9 @@ type FeedItem =
       direction: 'in' | 'out';
       from?: string;
       status: 'sending' | 'saved' | 'pending' | 'sent' | 'failed';
+      badge: string;
+      previewUrl?: string;
+      snippet?: string;
       pendingUrl?: string;
       error?: string;
     };
@@ -59,21 +63,50 @@ export default function App() {
   const picker = useRef<HTMLInputElement>(null);
   const panelRoot = useRef<HTMLDivElement>(null);
   const pendingUrls = useRef(new Set<string>());
+  const previewUrls = useRef(new Set<string>());
+
+  function pushFeed(item: FeedItem) {
+    setFeed(prev => {
+      const next = [item, ...prev];
+      if (next.length > 20) {
+        for (const dropped of next.slice(20)) {
+          if (dropped.kind === 'file') {
+            if (dropped.previewUrl) {
+              URL.revokeObjectURL(dropped.previewUrl);
+              previewUrls.current.delete(dropped.previewUrl);
+            }
+            if (dropped.pendingUrl) {
+              URL.revokeObjectURL(dropped.pendingUrl);
+              pendingUrls.current.delete(dropped.pendingUrl);
+            }
+          }
+        }
+      }
+      return next.slice(0, 20);
+    });
+  }
 
   useEffect(() => {
     const room = new OnlineRoom({
       onText: ({ id, text: incomingText, from }) => {
-        setFeed(prev => [{ id, kind: 'text' as const, text: incomingText, time: Date.now(), direction: 'in' as const, from }, ...prev].slice(0, 20));
+        pushFeed({ id, kind: 'text', text: incomingText, time: Date.now(), direction: 'in', from });
       },
-      onFile: ({ id, name, size, blob, from }) => {
+      onFile: ({ id, name, mimeType, size, blob, from }) => {
         const url = URL.createObjectURL(blob.slice(0, blob.size, 'application/octet-stream'));
-        if (autoSaveRef.current) {
+        const badge = fileBadge(mimeType, name);
+        const isAuto = autoSaveRef.current;
+        if (isAuto) {
           triggerDownload(url, name, 1000);
-          setFeed(prev => [{ id, kind: 'file' as const, name, size, time: Date.now(), direction: 'in' as const, from, status: 'saved' as const }, ...prev].slice(0, 20));
+          pushFeed({ id, kind: 'file', name, size, time: Date.now(), direction: 'in', from, status: 'saved', badge });
         } else {
           pendingUrls.current.add(url);
-          setFeed(prev => [{ id, kind: 'file' as const, name, size, time: Date.now(), direction: 'in' as const, from, status: 'pending' as const, pendingUrl: url }, ...prev].slice(0, 20));
+          pushFeed({ id, kind: 'file', name, size, time: Date.now(), direction: 'in', from, status: 'pending', badge, pendingUrl: url });
         }
+        void Promise.all([makeThumbnail(blob, mimeType, name), makeTextSnippet(blob, mimeType, name)]).then(([previewUrl, snippet]) => {
+          if (previewUrl) previewUrls.current.add(previewUrl);
+          if (!previewUrl && !snippet) return;
+          setFeed(prev => prev.map(entry => (entry.id === id && entry.kind === 'file' ? { ...entry, previewUrl, snippet } : entry)));
+        });
       },
       onChange: () => refresh(n => n + 1),
       onError: msg => setMessage(msg),
@@ -88,6 +121,8 @@ export default function App() {
     return () => {
       for (const url of pendingUrls.current) URL.revokeObjectURL(url);
       pendingUrls.current.clear();
+      for (const url of previewUrls.current) URL.revokeObjectURL(url);
+      previewUrls.current.clear();
       room.dispose();
       roomRef.current = null;
     };
@@ -135,9 +170,16 @@ export default function App() {
       for (const file of list) {
         const id = crypto.randomUUID();
         const name = file.name || 'screenshot.png';
+        const mime = file.type || 'application/octet-stream';
+        const badge = fileBadge(mime, name);
         try {
           validateSendFile(file);
-          setFeed(prev => [{ id, kind: 'file' as const, name, size: file.size, time: Date.now(), direction: 'out' as const, status: 'sending' as const }, ...prev].slice(0, 20));
+          pushFeed({ id, kind: 'file', name, size: file.size, time: Date.now(), direction: 'out', status: 'sending', badge });
+          void Promise.all([makeThumbnail(file, mime, name), makeTextSnippet(file, mime, name)]).then(([previewUrl, snippet]) => {
+            if (previewUrl) previewUrls.current.add(previewUrl);
+            if (!previewUrl && !snippet) return;
+            setFeed(prev => prev.map(entry => (entry.id === id && entry.kind === 'file' ? { ...entry, previewUrl, snippet } : entry)));
+          });
           await room.sendFile(file);
           setFeed(prev => prev.map(item => (item.id === id && item.kind === 'file' ? { ...item, status: 'sent' } : item)));
         } catch (error) {
@@ -161,7 +203,7 @@ export default function App() {
     }
     try {
       room.sendText(text);
-      setFeed(prev => [{ id: crypto.randomUUID(), kind: 'text' as const, text, time: Date.now(), direction: 'out' as const }, ...prev].slice(0, 20));
+      pushFeed({ id: crypto.randomUUID(), kind: 'text', text, time: Date.now(), direction: 'out' });
       setText('');
       setMessage('');
     } catch (error) {
@@ -255,6 +297,8 @@ export default function App() {
   function clearFeed() {
     for (const url of pendingUrls.current) URL.revokeObjectURL(url);
     pendingUrls.current.clear();
+    for (const url of previewUrls.current) URL.revokeObjectURL(url);
+    previewUrls.current.clear();
     setFeed([]);
     setMessage('');
   }
@@ -393,14 +437,19 @@ export default function App() {
               </div>
             </article>
           ) : (
-            <article className="item-file" key={item.id}>
+            <article className={item.previewUrl ? 'item-image' : 'item-file'} key={item.id}>
               <div className="item-head">
                 <span className="item-dir">{item.direction === 'out' ? 'Sent' : item.from ?? 'Received'}</span>
                 <span className="item-time">{formatTime(item.time)}</span>
               </div>
-              <p>
-                {item.name} <small>{formatSize(item.size)}</small>
-              </p>
+              {item.previewUrl && <img className="preview" src={item.previewUrl} alt={item.name} />}
+              {item.snippet && <pre className="file-snippet">{item.snippet}</pre>}
+              <div className="file-meta">
+                {!item.previewUrl && <span className="file-badge">{item.badge}</span>}
+                <p>
+                  {item.name} <small>{formatSize(item.size)}</small>
+                </p>
+              </div>
               <p className={item.status === 'failed' ? 'error' : 'progress'} role="status">
                 {item.status === 'sending' && 'Sending…'}
                 {item.status === 'sent' && 'Sent ✓'}
